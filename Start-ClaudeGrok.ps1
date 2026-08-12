@@ -1,7 +1,9 @@
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Model = "grok-4.5",
-    [string]$Prompt
+    [string]$Prompt,
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$ClaudeArgs = @()
 )
 
 Set-StrictMode -Version Latest
@@ -95,12 +97,12 @@ try {
         $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:$adapterPort"
     }
 
-    $claudeArguments = @( "--model", $Model)
     if (-not [string]::IsNullOrWhiteSpace($Prompt)) {
-        $claudeArguments += @("-p", $Prompt)
+        & $claudeCommand.Source --model $Model @ClaudeArgs -p $Prompt
     }
-
-    & $claudeCommand.Source @claudeArguments
+    else {
+        & $claudeCommand.Source --model $Model @ClaudeArgs
+    }
     $claudeExitCode = $LASTEXITCODE
 }
 finally {

@@ -14,6 +14,16 @@ $env:XAI_API_KEY = "your-rotated-xai-key"
 
 The launcher listens only on `127.0.0.1` using a temporary random port and stops the adapter when Claude Code exits. It does not write or log your key.
 
+## Pass Claude Code arguments
+
+Arguments not recognized by the launcher are forwarded unchanged to `claude.exe`:
+
+```powershell
+.\Start-ClaudeGrok.ps1 --permission-mode auto --effort high
+.\Start-ClaudeGrok.ps1 -Prompt "Run the tests" --permission-mode auto
+```
+
+Launcher-specific options remain available as `-Model` and `-Prompt`.
 ## Test
 
 ```powershell
