@@ -1,0 +1,168 @@
+"""Local compatibility adapter from Claude Code's Anthropic requests to xAI."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import requests
+
+
+UPSTREAM = "https://api.x.ai"
+HOP_BY_HOP_HEADERS = {
+    "connection",
+    "content-length",
+    "host",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+}
+
+
+def normalize_schema(schema: Any) -> None:
+    """Make JSON Schemas acceptable to xAI's strict tool validator."""
+    if isinstance(schema, dict):
+        if schema.get("type") == "object" and schema.get("required") is None:
+            schema["required"] = []
+        for value in schema.values():
+            normalize_schema(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            normalize_schema(value)
+
+
+def _content_blocks(content: Any) -> list[dict[str, Any]]:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    if isinstance(content, list):
+        return [block for block in content if isinstance(block, dict)]
+    return []
+
+
+def _merge_message_content(left: Any, right: Any) -> list[dict[str, Any]]:
+    return _content_blocks(left) + _content_blocks(right)
+
+
+def normalize_request(body: dict[str, Any]) -> dict[str, Any]:
+    """Repair fields emitted by recent Claude Code versions."""
+    for tool in body.get("tools", []):
+        if isinstance(tool, dict):
+            normalize_schema(tool.get("input_schema"))
+
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return body
+
+    inline_system: list[dict[str, Any]] = []
+    normalized_messages: list[dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "system":
+            inline_system.extend(_content_blocks(message.get("content")))
+            continue
+
+        # Removing an inline system message can expose adjacent equal roles.
+        # Anthropic-compatible endpoints expect alternating user/assistant turns.
+        if normalized_messages and normalized_messages[-1].get("role") == message.get("role"):
+            normalized_messages[-1]["content"] = _merge_message_content(
+                normalized_messages[-1].get("content"), message.get("content")
+            )
+        else:
+            normalized_messages.append(message)
+
+    if inline_system:
+        body["system"] = _content_blocks(body.get("system")) + inline_system
+    body["messages"] = normalized_messages
+    return body
+
+
+class AdapterHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, _format: str, *args: object) -> None:
+        # Avoid logging request metadata or credentials.
+        return
+
+    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        if self.path == "/health":
+            payload = b'{"status":"ok"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_error(404)
+
+    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        api_key = os.environ.get("XAI_API_KEY")
+        if not api_key:
+            self.send_error(500, "XAI_API_KEY is not configured")
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_body = self.rfile.read(length)
+            body = normalize_request(json.loads(raw_body))
+            encoded_body = json.dumps(body, separators=(",", ":")).encode("utf-8")
+        except (ValueError, json.JSONDecodeError) as error:
+            self.send_error(400, f"Invalid JSON request: {error}")
+            return
+
+        headers = {
+            name: value
+            for name, value in self.headers.items()
+            if name.lower() not in HOP_BY_HOP_HEADERS
+            and name.lower() not in {"authorization", "x-api-key"}
+        }
+        headers["Authorization"] = f"Bearer {api_key}"
+        headers["Content-Type"] = "application/json"
+
+        try:
+            upstream = requests.post(
+                f"{UPSTREAM}{self.path}",
+                headers=headers,
+                data=encoded_body,
+                stream=True,
+                timeout=(15, 600),
+            )
+            self.send_response(upstream.status_code)
+            for name, value in upstream.headers.items():
+                if name.lower() not in HOP_BY_HOP_HEADERS and name.lower() != "content-encoding":
+                    self.send_header(name, value)
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+            for chunk in upstream.iter_content(chunk_size=8192):
+                if chunk:
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+        except requests.RequestException as error:
+            if not self.wfile.closed:
+                self.send_error(502, f"xAI request failed: {error}")
+        finally:
+            self.close_connection = True
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--port-file", type=Path, required=True)
+    args = parser.parse_args()
+
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), AdapterHandler)
+    args.port_file.write_text(str(server.server_port), encoding="ascii")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

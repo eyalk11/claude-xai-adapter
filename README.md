@@ -1,0 +1,21 @@
+# Claude Code to xAI adapter
+
+A localhost HTTP compatibility adapter that lets Claude Code use the official xAI Anthropic-compatible endpoint in normal mode.
+
+It normalizes inline `system` messages and repairs strict tool schemas where `required` is `null`.
+
+## Setup
+
+```powershell
+python -m pip install -r requirements.txt
+$env:XAI_API_KEY = "your-rotated-xai-key"
+.\Start-ClaudeGrok.ps1
+```
+
+The launcher listens only on `127.0.0.1` using a temporary random port and stops the adapter when Claude Code exits. It does not write or log your key.
+
+## Test
+
+```powershell
+python -m unittest -v test_xai_claude_adapter.py
+```

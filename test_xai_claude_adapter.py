@@ -1,0 +1,52 @@
+import unittest
+
+from xai_claude_adapter import normalize_request
+
+
+class NormalizeRequestTests(unittest.TestCase):
+    def test_repairs_nested_required_fields(self):
+        body = {
+            "tools": [
+                {
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "options": {
+                                "type": "object",
+                                "required": None,
+                                "properties": {},
+                            }
+                        },
+                    }
+                }
+            ]
+        }
+
+        normalize_request(body)
+
+        schema = body["tools"][0]["input_schema"]
+        self.assertEqual(schema["required"], [])
+        self.assertEqual(schema["properties"]["options"]["required"], [])
+
+    def test_extracts_system_messages_and_coalesces_roles(self):
+        body = {
+            "system": "original",
+            "messages": [
+                {"role": "user", "content": "one"},
+                {"role": "system", "content": "inline"},
+                {"role": "user", "content": "two"},
+            ],
+        }
+
+        normalize_request(body)
+
+        self.assertEqual([block["text"] for block in body["system"]], ["original", "inline"])
+        self.assertEqual(len(body["messages"]), 1)
+        self.assertEqual(
+            [block["text"] for block in body["messages"][0]["content"]],
+            ["one", "two"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
