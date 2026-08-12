@@ -1,9 +1,18 @@
 import unittest
 
-from xai_claude_adapter import normalize_request
+from xai_claude_adapter import (
+    MAX_UPSTREAM_ATTEMPTS,
+    RETRYABLE_STATUS_CODES,
+    normalize_request,
+)
 
 
 class NormalizeRequestTests(unittest.TestCase):
+    def test_retry_policy_is_bounded_and_transient_only(self):
+        self.assertEqual(MAX_UPSTREAM_ATTEMPTS, 4)
+        self.assertIn(503, RETRYABLE_STATUS_CODES)
+        self.assertNotIn(400, RETRYABLE_STATUS_CODES)
+
     def test_repairs_nested_required_fields(self):
         body = {
             "tools": [

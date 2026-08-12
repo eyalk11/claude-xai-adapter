@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -13,6 +15,8 @@ import requests
 
 
 UPSTREAM = "https://api.x.ai"
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504, 529}
+MAX_UPSTREAM_ATTEMPTS = 4
 HOP_BY_HOP_HEADERS = {
     "connection",
     "content-length",
@@ -128,13 +132,30 @@ class AdapterHandler(BaseHTTPRequestHandler):
         headers["Content-Type"] = "application/json"
 
         try:
-            upstream = requests.post(
-                f"{UPSTREAM}{self.path}",
-                headers=headers,
-                data=encoded_body,
-                stream=True,
-                timeout=(15, 600),
-            )
+            upstream = None
+            for attempt in range(MAX_UPSTREAM_ATTEMPTS):
+                upstream = requests.post(
+                    f"{UPSTREAM}{self.path}",
+                    headers=headers,
+                    data=encoded_body,
+                    stream=True,
+                    timeout=(15, 600),
+                )
+                if upstream.status_code not in RETRYABLE_STATUS_CODES:
+                    break
+                if attempt == MAX_UPSTREAM_ATTEMPTS - 1:
+                    break
+                retry_after = upstream.headers.get("Retry-After")
+                upstream.close()
+                try:
+                    delay = min(float(retry_after), 8.0) if retry_after else 0.0
+                except ValueError:
+                    delay = 0.0
+                if delay <= 0:
+                    delay = min(0.5 * (2**attempt) + random.uniform(0.0, 0.25), 4.0)
+                time.sleep(delay)
+
+            assert upstream is not None
             self.send_response(upstream.status_code)
             for name, value in upstream.headers.items():
                 if name.lower() not in HOP_BY_HOP_HEADERS and name.lower() != "content-encoding":

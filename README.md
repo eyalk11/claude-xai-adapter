@@ -2,7 +2,7 @@
 
 A localhost HTTP compatibility adapter that lets Claude Code use the official xAI Anthropic-compatible endpoint in normal mode.
 
-It normalizes inline `system` messages and repairs strict tool schemas where `required` is `null`.
+It normalizes inline `system` messages and repairs strict tool schemas where `required` is `null`. Transient upstream failures (`429`, `5xx`, and `529`) are retried up to four times with bounded exponential backoff, which also makes Claude Code Auto-mode classifier calls more resilient.
 
 ## Setup
 
