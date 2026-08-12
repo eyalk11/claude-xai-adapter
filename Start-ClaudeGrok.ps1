@@ -48,6 +48,10 @@ $variableNames = @(
     "ANTHROPIC_MODEL",
     "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT",
     "DISABLE_AUTOUPDATER",
+    "ALL_PROXY",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
     "XAI_API_KEY",
     "XAICONTROL_API_KEY"
 )
@@ -73,6 +77,13 @@ try {
     else {
         $env:XAI_API_KEY = $apiKey
         $env:ANTHROPIC_AUTH_TOKEN = "local-xai-adapter"
+        $noProxyHosts = @("127.0.0.1", "localhost")
+        $currentNoProxy = @(
+            if (-not [string]::IsNullOrWhiteSpace($env:NO_PROXY)) {
+                $env:NO_PROXY.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+            }
+        )
+        $env:NO_PROXY = (($currentNoProxy + $noProxyHosts) | Select-Object -Unique) -join ","
         $portFile = Join-Path ([System.IO.Path]::GetTempPath()) ("claude-xai-adapter-{0}.port" -f [guid]::NewGuid())
         $processInfo = [System.Diagnostics.ProcessStartInfo]::new()
         $processInfo.FileName = $pythonCommand
@@ -81,6 +92,10 @@ try {
         $processInfo.ArgumentList.Add($adapterPath)
         $processInfo.ArgumentList.Add("--port-file")
         $processInfo.ArgumentList.Add($portFile)
+        if (-not [string]::IsNullOrWhiteSpace($env:XAI_ADAPTER_TRACE_FILE)) {
+            $processInfo.ArgumentList.Add("--trace-file")
+            $processInfo.ArgumentList.Add($env:XAI_ADAPTER_TRACE_FILE)
+        }
         $adapterProcess = [System.Diagnostics.Process]::Start($processInfo)
 
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -95,6 +110,13 @@ try {
         }
         $adapterPort = (Get-Content -Raw -LiteralPath $portFile).Trim()
         $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:$adapterPort"
+    }
+
+    if (-not $useXAIControl) {
+        # The adapter retains the original proxy environment; Claude only talks to localhost.
+        Remove-Item Env:ALL_PROXY -ErrorAction SilentlyContinue
+        Remove-Item Env:HTTP_PROXY -ErrorAction SilentlyContinue
+        Remove-Item Env:HTTPS_PROXY -ErrorAction SilentlyContinue
     }
 
     if (-not [string]::IsNullOrWhiteSpace($Prompt)) {

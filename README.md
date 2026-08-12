@@ -2,7 +2,7 @@
 
 A localhost HTTP compatibility adapter that lets Claude Code use the official xAI Anthropic-compatible endpoint in normal mode.
 
-It normalizes inline `system` messages and repairs strict tool schemas where `required` is `null`. Transient upstream failures (`429`, `5xx`, and `529`) are retried up to four times with bounded exponential backoff, which also makes Claude Code Auto-mode classifier calls more resilient.
+It normalizes inline `system` messages, repairs strict tool schemas where `required` is `null`, and removes the unsupported stop sequence from Auto-mode classifier side queries. Transient upstream failures (`429`, `5xx`, and `529`) are retried up to four times with bounded exponential backoff.
 
 ## Setup
 
@@ -24,6 +24,7 @@ Arguments not recognized by the launcher are forwarded unchanged to `claude.exe`
 ```
 
 Launcher-specific options remain available as `-Model` and `-Prompt`.
+
 ## Test
 
 ```powershell

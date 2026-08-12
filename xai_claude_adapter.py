@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import random
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +18,8 @@ import requests
 UPSTREAM = "https://api.x.ai"
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504, 529}
 MAX_UPSTREAM_ATTEMPTS = 4
+_trace_lock = threading.Lock()
+TRACE_FILE: Path | None = None
 HOP_BY_HOP_HEADERS = {
     "connection",
     "content-length",
@@ -57,6 +60,10 @@ def _merge_message_content(left: Any, right: Any) -> list[dict[str, Any]]:
 
 def normalize_request(body: dict[str, Any]) -> dict[str, Any]:
     """Repair fields emitted by recent Claude Code versions."""
+    # Auto mode's side query supplies Anthropic stop_sequences. xAI translates
+    # that to an unsupported stop parameter for Grok and rejects the request.
+    body.pop("stop_sequences", None)
+
     for tool in body.get("tools", []):
         if isinstance(tool, dict):
             normalize_schema(tool.get("input_schema"))
@@ -89,6 +96,36 @@ def normalize_request(body: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def _trace(event: str, **fields: Any) -> None:
+    """Write opt-in diagnostics without request text, tool inputs, or credentials."""
+    trace_file = TRACE_FILE
+    if trace_file is None:
+        configured = os.environ.get("XAI_ADAPTER_TRACE_FILE")
+        trace_file = Path(configured) if configured else None
+    if trace_file is None:
+        return
+    record = {"time": time.time(), "event": event, **fields}
+    with _trace_lock:
+        with trace_file.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, separators=(",", ":")) + "\n")
+
+
+def _request_shape(body: dict[str, Any]) -> dict[str, Any]:
+    """Return structural fields that cannot expose conversation content."""
+    messages = body.get("messages")
+    tools = body.get("tools")
+    system = body.get("system")
+    return {
+        "model": body.get("model"),
+        "stream": body.get("stream"),
+        "max_tokens": body.get("max_tokens"),
+        "message_count": len(messages) if isinstance(messages, list) else 0,
+        "tool_count": len(tools) if isinstance(tools, list) else 0,
+        "system_block_count": len(system) if isinstance(system, list) else int(bool(system)),
+        "body_keys": sorted(body.keys()),
+    }
+
+
 class AdapterHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -109,6 +146,13 @@ class AdapterHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         api_key = os.environ.get("XAI_API_KEY")
+        _trace(
+            "incoming",
+            path=self.path,
+            content_length=self.headers.get("Content-Length"),
+            transfer_encoding=bool(self.headers.get("Transfer-Encoding")),
+            has_api_key=bool(api_key),
+        )
         if not api_key:
             self.send_error(500, "XAI_API_KEY is not configured")
             return
@@ -131,6 +175,9 @@ class AdapterHandler(BaseHTTPRequestHandler):
         headers["Authorization"] = f"Bearer {api_key}"
         headers["Content-Type"] = "application/json"
 
+        request_id = f"{time.time_ns():x}-{threading.get_ident():x}"
+        _trace("request", request_id=request_id, path=self.path, **_request_shape(body))
+
         try:
             upstream = None
             for attempt in range(MAX_UPSTREAM_ATTEMPTS):
@@ -141,10 +188,20 @@ class AdapterHandler(BaseHTTPRequestHandler):
                     stream=True,
                     timeout=(15, 600),
                 )
+                content_type = upstream.headers.get("Content-Type", "")
+                _trace(
+                    "upstream",
+                    request_id=request_id,
+                    attempt=attempt + 1,
+                    status=upstream.status_code,
+                    content_type=content_type.split(";", 1)[0],
+                )
+
                 if upstream.status_code not in RETRYABLE_STATUS_CODES:
                     break
                 if attempt == MAX_UPSTREAM_ATTEMPTS - 1:
                     break
+
                 retry_after = upstream.headers.get("Retry-After")
                 upstream.close()
                 try:
@@ -163,10 +220,18 @@ class AdapterHandler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
 
+            response_bytes = 0
             for chunk in upstream.iter_content(chunk_size=8192):
                 if chunk:
                     self.wfile.write(chunk)
                     self.wfile.flush()
+                    response_bytes += len(chunk)
+            _trace(
+                "complete",
+                request_id=request_id,
+                status=upstream.status_code,
+                response_bytes=response_bytes,
+            )
         except requests.RequestException as error:
             if not self.wfile.closed:
                 self.send_error(502, f"xAI request failed: {error}")
@@ -175,13 +240,18 @@ class AdapterHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    global TRACE_FILE
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--port-file", type=Path, required=True)
+    parser.add_argument("--trace-file", type=Path)
     args = parser.parse_args()
+    TRACE_FILE = args.trace_file
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), AdapterHandler)
     args.port_file.write_text(str(server.server_port), encoding="ascii")
+    _trace("startup", port=server.server_port)
     server.serve_forever()
 
 

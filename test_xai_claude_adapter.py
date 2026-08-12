@@ -13,6 +13,17 @@ class NormalizeRequestTests(unittest.TestCase):
         self.assertIn(503, RETRYABLE_STATUS_CODES)
         self.assertNotIn(400, RETRYABLE_STATUS_CODES)
 
+    def test_removes_stop_sequences_unsupported_by_grok(self):
+        body = {
+            "model": "grok-4.5",
+            "stop_sequences": ["</safe_to_use>"],
+            "messages": [],
+        }
+
+        normalize_request(body)
+
+        self.assertNotIn("stop_sequences", body)
+
     def test_repairs_nested_required_fields(self):
         body = {
             "tools": [
