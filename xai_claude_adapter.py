@@ -232,10 +232,20 @@ class AdapterHandler(BaseHTTPRequestHandler):
                 status=upstream.status_code,
                 response_bytes=response_bytes,
             )
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Claude may cancel a streaming request after it has enough data.
+            # Treat that as a normal client disconnect instead of printing a
+            # socketserver traceback on Linux.
+            _trace("client_disconnected", request_id=request_id)
         except requests.RequestException as error:
-            if not self.wfile.closed:
-                self.send_error(502, f"xAI request failed: {error}")
+            try:
+                if not self.wfile.closed:
+                    self.send_error(502, f"xAI request failed: {error}")
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                _trace("client_disconnected", request_id=request_id)
         finally:
+            if upstream is not None:
+                upstream.close()
             self.close_connection = True
 
 
