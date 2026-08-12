@@ -6,24 +6,49 @@ It normalizes inline `system` messages, repairs strict tool schemas where `requi
 
 ## Setup
 
+### PowerShell
+
 ```powershell
 python -m pip install -r requirements.txt
 $env:XAI_API_KEY = "your-rotated-xai-key"
 .\Start-ClaudeGrok.ps1
 ```
 
-The launcher listens only on `127.0.0.1` using a temporary random port and stops the adapter when Claude Code exits. It does not write or log your key.
+### Bash (untested)
+
+The Bash launcher is an untested equivalent intended for Linux, macOS, WSL, or Git Bash:
+
+```bash
+python3 -m pip install -r requirements.txt
+export XAI_API_KEY="your-rotated-xai-key"
+./Start-ClaudeGrok.sh
+```
+
+Override its default model with `CLAUDE_GROK_MODEL`, if needed:
+
+```bash
+CLAUDE_GROK_MODEL="grok-4.5" ./Start-ClaudeGrok.sh --permission-mode auto
+```
+
+The launchers listen only on `127.0.0.1` using a temporary random port and stop the adapter when Claude Code exits. They do not write or log your key.
 
 ## Pass Claude Code arguments
 
-Arguments not recognized by the launcher are forwarded unchanged to `claude.exe`:
+Arguments not recognized by the PowerShell launcher are forwarded unchanged to `claude.exe`:
 
 ```powershell
 .\Start-ClaudeGrok.ps1 --permission-mode auto --effort high
 .\Start-ClaudeGrok.ps1 -Prompt "Run the tests" --permission-mode auto
 ```
 
-Launcher-specific options remain available as `-Model` and `-Prompt`.
+PowerShell launcher-specific options remain available as `-Model` and `-Prompt`.
+
+The Bash launcher forwards every argument unchanged to `claude` using `"$@"`:
+
+```bash
+./Start-ClaudeGrok.sh --permission-mode auto --effort high
+./Start-ClaudeGrok.sh -p "Run the tests" --permission-mode auto
+```
 
 ## Test
 
