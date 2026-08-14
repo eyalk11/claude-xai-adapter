@@ -14,9 +14,9 @@ $env:XAI_API_KEY = "your-rotated-xai-key"
 .\Start-ClaudeGrok.ps1
 ```
 
-### Bash (untested)
+### Bash 
 
-The Bash launcher is an untested equivalent intended for Linux, macOS, WSL, or Git Bash:
+The Bash launcher is an equivalent intended for Linux, macOS, WSL, or Git Bash:
 
 ```bash
 python3 -m pip install -r requirements.txt
