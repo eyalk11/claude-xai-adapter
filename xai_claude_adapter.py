@@ -34,6 +34,27 @@ HOP_BY_HOP_HEADERS = {
 }
 
 
+def resolve_refs(node: Any, defs: dict[str, Any], depth: int = 0) -> Any:
+    """Inline #/$defs/... references; xAI's strict validator rejects $ref/$defs."""
+    if depth > 20:
+        return {"type": "object"}
+    if isinstance(node, dict):
+        if "$ref" in node:
+            ref = node.get("$ref")
+            name = ref.rsplit("/", 1)[-1] if isinstance(ref, str) and ref.startswith("#/$defs/") else None
+            target = defs.get(name)
+            if isinstance(target, dict):
+                merged = dict(target)
+                merged.update({k: v for k, v in node.items() if k != "$ref"})
+                return resolve_refs(merged, defs, depth + 1)
+            stripped = {k: v for k, v in node.items() if k != "$ref"}
+            return resolve_refs(stripped, defs, depth + 1) if stripped else {"type": "object"}
+        return {k: resolve_refs(v, defs, depth + 1) for k, v in node.items() if k != "$defs"}
+    if isinstance(node, list):
+        return [resolve_refs(v, defs, depth + 1) for v in node]
+    return node
+
+
 def normalize_schema(schema: Any) -> None:
     """Make JSON Schemas acceptable to xAI's strict tool validator."""
     if isinstance(schema, dict):
@@ -66,7 +87,12 @@ def normalize_request(body: dict[str, Any]) -> dict[str, Any]:
 
     for tool in body.get("tools", []):
         if isinstance(tool, dict):
-            normalize_schema(tool.get("input_schema"))
+            schema = tool.get("input_schema")
+            if isinstance(schema, dict):
+                defs = schema.get("$defs")
+                schema = resolve_refs(schema, defs if isinstance(defs, dict) else {})
+                tool["input_schema"] = schema
+            normalize_schema(schema)
 
     messages = body.get("messages")
     if not isinstance(messages, list):

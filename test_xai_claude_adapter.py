@@ -48,6 +48,63 @@ class NormalizeRequestTests(unittest.TestCase):
         self.assertEqual(schema["required"], [])
         self.assertEqual(schema["properties"]["options"]["required"], [])
 
+    def test_inlines_defs_refs_rejected_by_xai(self):
+        body = {
+            "tools": [
+                {
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "attachments": {
+                                "type": "array",
+                                "items": {"$ref": "#/$defs/Attachment"},
+                            }
+                        },
+                        "$defs": {
+                            "Attachment": {
+                                "type": "object",
+                                "properties": {"id": {"type": "string"}},
+                            }
+                        },
+                    }
+                }
+            ]
+        }
+
+        normalize_request(body)
+
+        schema = body["tools"][0]["input_schema"]
+        self.assertNotIn("$defs", schema)
+        items = schema["properties"]["attachments"]["items"]
+        self.assertNotIn("$ref", items)
+        self.assertEqual(items["properties"]["id"], {"type": "string"})
+
+    def test_recursive_ref_terminates(self):
+        body = {
+            "tools": [
+                {
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"node": {"$ref": "#/$defs/Node"}},
+                        "$defs": {
+                            "Node": {
+                                "type": "object",
+                                "properties": {"child": {"$ref": "#/$defs/Node"}},
+                            }
+                        },
+                    }
+                }
+            ]
+        }
+
+        normalize_request(body)
+
+        import json
+
+        text = json.dumps(body)
+        self.assertNotIn("$ref", text)
+        self.assertNotIn("$defs", text)
+
     def test_extracts_system_messages_and_coalesces_roles(self):
         body = {
             "system": "original",
